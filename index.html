@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>みかん転がし（操作あり）</title>
+    <style>
+        body { margin: 0; padding: 0; overflow: hidden; background-color: #ffeaa7; }
+        #canvas-container { width: 100vw; height: 100vh; }
+        .instruction {
+            position: absolute; top: 10px; left: 10px;
+            font-family: sans-serif; color: #d35400;
+            background: rgba(255,255,255,0.7); padding: 10px; border-radius: 10px;
+            pointer-events: none; user-select: none;
+        }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+</head>
+<body>
+    <div class="instruction">
+        <h2>🍊 みかん天国</h2>
+        <p>・クリックで増える<br>・マウスで掴んで投げれる<br>・自動でも降ってくる</p>
+    </div>
+    <div id="canvas-container"></div>
+
+    <script>
+        // --- 設定：画像がない場合はここを変更 ---
+        const MIKAN_IMAGE_SRC = './mikan.png'; 
+        const MIKAN_COLOR = '#ff9f43'; 
+        // ------------------------------------
+
+        const Engine = Matter.Engine,
+              Render = Matter.Render,
+              Runner = Matter.Runner,
+              Bodies = Matter.Bodies,
+              Composite = Matter.Composite,
+              Mouse = Matter.Mouse,
+              MouseConstraint = Matter.MouseConstraint,
+              Events = Matter.Events;
+
+        // エンジン作成
+        const engine = Engine.create();
+        const world = engine.world;
+
+        // 描画設定
+        const render = Render.create({
+            element: document.getElementById('canvas-container'),
+            engine: engine,
+            options: {
+                width: window.innerWidth,
+                height: window.innerHeight,
+                wireframes: false, // リアル表示
+                background: '#ffeaa7'
+            }
+        });
+
+        // ステージ（壁と坂道）を作る
+        function createStage() {
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            
+            const wallOps = { isStatic: true, render: { fillStyle: '#a29bfe' } };
+            const slopeOps = { isStatic: true, render: { fillStyle: '#55efc4' } };
+
+            Composite.add(world, [
+                // 左右の壁（画面外への飛び出し防止）
+                Bodies.rectangle(-30, h/2, 60, h*2, wallOps),
+                Bodies.rectangle(w+30, h/2, 60, h*2, wallOps),
+
+                // ジグザグ坂道
+                Bodies.rectangle(w * 0.2, h * 0.2, w * 0.5, 20, { isStatic: true, angle: 0.25, render: { fillStyle: '#81ecec' } }),
+                Bodies.rectangle(w * 0.8, h * 0.5, w * 0.5, 20, { isStatic: true, angle: -0.25, render: { fillStyle: '#81ecec' } }),
+                Bodies.rectangle(w * 0.3, h * 0.8, w * 0.6, 20, { isStatic: true, angle: 0.15, render: { fillStyle: '#81ecec' } }),
+
+                // 障害物のピン
+                Bodies.circle(w * 0.5, h * 0.35, 12, { isStatic: true, render: { fillStyle: '#fab1a0' } }),
+                Bodies.circle(w * 0.6, h * 0.65, 12, { isStatic: true, render: { fillStyle: '#fab1a0' } })
+            ]);
+        }
+
+        // みかん生成
+        function spawnMikan(x, y) {
+            const size = 25 + Math.random() * 20; // サイズをランダムに
+            
+            const mikan = Bodies.circle(x, y, size, {
+                restitution: 0.5, // 弾力
+                friction: 0.005,  // 摩擦
+                density: 0.002,   // 重さ（軽い方が掴みやすい）
+                render: {
+                    fillStyle: MIKAN_COLOR,
+                    sprite: {
+                        texture: MIKAN_IMAGE_SRC,
+                        xScale: size / 250, // 画像サイズ調整（画像の解像度に合わせて変更してください）
+                        yScale: size / 250
+                    }
+                }
+            });
+            Composite.add(world, mikan);
+        }
+
+        createStage();
+        Render.run(render);
+        const runner = Runner.create();
+        Runner.run(runner, engine);
+
+        // ----------------------------------------------------
+        // ★ここを復活させました（マウス操作・クリック機能）
+        // ----------------------------------------------------
+
+        // 1. マウスで掴んで動かせる機能
+        const mouse = Mouse.create(render.canvas);
+        const mouseConstraint = MouseConstraint.create(engine, {
+            mouse: mouse,
+            constraint: {
+                stiffness: 0.2,
+                render: { visible: false }
+            }
+        });
+        Composite.add(world, mouseConstraint);
+        render.mouse = mouse;
+
+        // 2. クリック/タップした場所にみかんを出す機能
+        // （掴んでいる最中は出ないように調整しています）
+        Events.on(mouseConstraint, 'mousedown', function(event) {
+            if (!mouseConstraint.body) { // 何も掴んでいない時だけ出現
+                spawnMikan(event.mouse.position.x, event.mouse.position.y);
+            }
+        });
+
+        // ----------------------------------------------------
+        // 自動処理
+        // ----------------------------------------------------
+
+        // 3. 自動で上から降ってくる (0.8秒に1個)
+        setInterval(() => {
+            const randomX = Math.random() * window.innerWidth;
+            spawnMikan(randomX, -50);
+        }, 800);
+
+        // 4. 重さ対策（画面のはるか下に落ちたみかんは消す）
+        Events.on(engine, 'beforeUpdate', function() {
+            const bodies = Composite.allBodies(world);
+            const height = window.innerHeight;
+            for (let i = 0; i < bodies.length; i++) {
+                const body = bodies[i];
+                if (!body.isStatic && body.position.y > height + 200) {
+                    Composite.remove(world, body);
+                }
+            }
+        });
+
+        // リサイズ対応
+        window.addEventListener('resize', () => {
+            render.canvas.width = window.innerWidth;
+            render.canvas.height = window.innerHeight;
+        });
+
+    </script>
+</body>
+</html>
